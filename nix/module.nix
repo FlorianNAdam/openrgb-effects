@@ -8,6 +8,144 @@ self:
 let
   cfg = config.services.openrgb-effects;
 
+  presetNames = [
+    "static"
+    "breathing"
+    "spectrum-cycling"
+    "rainbow"
+    "wave"
+    "starlight"
+  ];
+
+  selectedPresets = lib.filter (name: cfg.effect.${name} != null) presetNames;
+
+  effectSpecFile = pkgs.writeText "openrgb-effects-${cfg.unitName}.json" (
+    builtins.toJSON cfg.effectSpec
+  );
+
+  numberOption = description: default: {
+    type = lib.types.number;
+    inherit default description;
+  };
+
+  colorOption = {
+    type = lib.types.str;
+    description = "Hex color in #RRGGBB form.";
+  };
+
+  easingOption = default: {
+    type = lib.types.enum [
+      "linear"
+      "sine-in-out"
+      "cubic-in-out"
+      "ease-in"
+      "ease-out"
+    ];
+    inherit default;
+    description = "Easing used between keyframes.";
+  };
+
+  blendOption = default: {
+    type = lib.types.enum [
+      "oklab"
+      "hsv"
+      "rgb"
+    ];
+    inherit default;
+    description = "Color space used for interpolation.";
+  };
+
+  presetArgs =
+    if cfg.effectSpec != null then
+      [
+        "--spec"
+        "${effectSpecFile}"
+      ]
+    else if selectedPresets == [ ] then
+      [ ]
+    else
+      let
+        preset = lib.head selectedPresets;
+        value = cfg.effect.${preset};
+        str = toString;
+      in
+      if preset == "static" then
+        [
+          "static"
+          "--color"
+          value.color
+        ]
+      else if preset == "breathing" then
+        [
+          "breathing"
+          "--color"
+          value.color
+          "--period"
+          (str value.period)
+        ]
+      else if preset == "spectrum-cycling" then
+        [
+          "spectrum-cycling"
+          "--period"
+          (str value.period)
+          "--saturation"
+          (str value.saturation)
+          "--steps"
+          (str value.steps)
+          "--easing"
+          value.easing
+          "--blend"
+          value.blend
+        ]
+        ++ lib.optionals (value.colors != [ ]) [
+          "--colors"
+          (lib.concatStringsSep "," value.colors)
+        ]
+      else if preset == "rainbow" then
+        [
+          "rainbow"
+          "--period"
+          (str value.period)
+          "--saturation"
+          (str value.saturation)
+          "--wavelength"
+          (str value.wavelength)
+          "--steps"
+          (str value.steps)
+          "--easing"
+          value.easing
+          "--blend"
+          value.blend
+        ]
+        ++ lib.optionals (value.colors != [ ]) [
+          "--colors"
+          (lib.concatStringsSep "," value.colors)
+        ]
+      else if preset == "wave" then
+        [
+          "wave"
+          "--color"
+          value.color
+          "--period"
+          (str value.period)
+          "--wavelength"
+          (str value.wavelength)
+          "--steps"
+          (str value.steps)
+        ]
+      else
+        [
+          "starlight"
+          "--color"
+          value.color
+          "--density"
+          (str value.density)
+          "--period"
+          (str value.period)
+          "--steps"
+          (str value.steps)
+        ];
+
   args = [
     "--server"
     cfg.server
@@ -15,14 +153,15 @@ let
     cfg.name
     "--fps"
     (toString cfg.fps)
-    "--speed"
-    (toString cfg.speed)
-    "--saturation"
-    (toString cfg.saturation)
     "--brightness"
     (toString cfg.brightness)
   ]
+  ++ lib.optionals (cfg.seed != null) [
+    "--seed"
+    (toString cfg.seed)
+  ]
   ++ lib.optional cfg.verbose "--verbose"
+  ++ presetArgs
   ++ cfg.extraArgs;
 in
 {
@@ -60,28 +199,154 @@ in
       description = "Animation frames per second.";
     };
 
-    speed = lib.mkOption {
-      type = lib.types.float;
-      default = 4.0;
-      description = "Hue degrees advanced per second.";
-    };
-
-    saturation = lib.mkOption {
-      type = lib.types.ints.between 0 255;
-      default = 255;
-      description = "HSV saturation from 0 to 255.";
-    };
-
     brightness = lib.mkOption {
       type = lib.types.ints.between 0 100;
       default = 100;
       description = "Brightness percentage from 0 to 100.";
     };
 
+    seed = lib.mkOption {
+      type = lib.types.nullOr lib.types.int;
+      default = null;
+      description = "Seed for weighted branch selection and generated presets.";
+    };
+
     verbose = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Log each sent color once per second.";
+      description = "Log the first color sent once per second.";
+    };
+
+    effectSpec = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+      default = null;
+      description = "Generic static-scene state machine specification.";
+    };
+
+    effect = lib.mkOption {
+      default = { };
+      description = "Effect preset to expand into a static-scene state machine.";
+      type = lib.types.submodule {
+        options = {
+          static = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options.color = lib.mkOption colorOption;
+              }
+            );
+            default = null;
+          };
+
+          breathing = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options = {
+                  color = lib.mkOption colorOption;
+                  period = lib.mkOption (numberOption "Seconds per full breathing cycle." 2.0);
+                };
+              }
+            );
+            default = null;
+          };
+
+          "spectrum-cycling" = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options = {
+                  period = lib.mkOption (numberOption "Seconds per full palette cycle." 90.0);
+                  saturation = lib.mkOption {
+                    type = lib.types.ints.between 0 255;
+                    default = 255;
+                    description = "Saturation for the built-in hue palette.";
+                  };
+                  colors = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                    description = "Optional palette replacing the built-in hue wheel.";
+                  };
+                  steps = lib.mkOption {
+                    type = lib.types.ints.positive;
+                    default = 90;
+                    description = "Number of generated keyframes.";
+                  };
+                  easing = lib.mkOption (easingOption "linear");
+                  blend = lib.mkOption (blendOption "hsv");
+                };
+              }
+            );
+            default = null;
+          };
+
+          rainbow = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options = {
+                  period = lib.mkOption (numberOption "Seconds per full gradient cycle." 12.0);
+                  saturation = lib.mkOption {
+                    type = lib.types.ints.between 0 255;
+                    default = 255;
+                    description = "Saturation for the built-in hue palette.";
+                  };
+                  wavelength = lib.mkOption (numberOption "LEDs per palette repetition." 24.0);
+                  colors = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    default = [ ];
+                    description = "Optional palette replacing the built-in hue wheel.";
+                  };
+                  steps = lib.mkOption {
+                    type = lib.types.ints.positive;
+                    default = 60;
+                    description = "Number of generated keyframes.";
+                  };
+                  easing = lib.mkOption (easingOption "linear");
+                  blend = lib.mkOption (blendOption "hsv");
+                };
+              }
+            );
+            default = null;
+          };
+
+          wave = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options = {
+                  color = lib.mkOption colorOption;
+                  period = lib.mkOption (numberOption "Seconds per full wave cycle." 2.0);
+                  wavelength = lib.mkOption (numberOption "LEDs per wave period." 24.0);
+                  steps = lib.mkOption {
+                    type = lib.types.ints.positive;
+                    default = 60;
+                    description = "Number of generated keyframes.";
+                  };
+                };
+              }
+            );
+            default = null;
+          };
+
+          starlight = lib.mkOption {
+            type = lib.types.nullOr (
+              lib.types.submodule {
+                options = {
+                  color = lib.mkOption colorOption;
+                  density = lib.mkOption {
+                    type = lib.types.number;
+                    default = 20.0;
+                    description = "Average percentage of lit LEDs.";
+                  };
+                  period = lib.mkOption (numberOption "Seconds per starlight cycle." 2.0);
+                  steps = lib.mkOption {
+                    type = lib.types.ints.positive;
+                    default = 30;
+                    description = "Number of generated keyframes.";
+                  };
+                };
+              }
+            );
+            default = null;
+          };
+        };
+      };
     };
 
     extraArgs = lib.mkOption {
@@ -92,8 +357,19 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = lib.length selectedPresets <= 1 && (cfg.effectSpec == null || selectedPresets == [ ]);
+        message = "services.openrgb-effects: configure effectSpec, one effect preset, or neither.";
+      }
+      {
+        assertion = cfg.seed == null || cfg.seed >= 0;
+        message = "services.openrgb-effects.seed must not be negative.";
+      }
+    ];
+
     systemd.services.${cfg.unitName} = {
-      description = "OpenRGB SpectrumCycling effects client";
+      description = "OpenRGB scene-based effects client";
       after = [
         "network.target"
         "openrgb.service"

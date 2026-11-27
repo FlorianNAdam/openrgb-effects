@@ -1,13 +1,28 @@
+use std::{
+    fs,
+    net::SocketAddr,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
 use anyhow::{bail, Result};
-use clap::Parser;
-use openrgb2::{Color, ControllerModeKind, OpenRgbClient};
-use std::{net::SocketAddr, time::Duration};
+use clap::{Parser, Subcommand};
+use openrgb2::{ControllerModeKind, OpenRgbClient};
+
+mod color;
+mod engine;
+mod preset;
+mod spec;
+
+use color::scale;
+use engine::Engine;
+use spec::{Blend, Easing, EffectSpec};
 
 #[derive(Debug, Parser)]
 #[command(
     author,
     version,
-    about = "Minimal OpenRGB SDK client that cycles all LEDs through the spectrum"
+    about = "Minimal OpenRGB SDK client driven by a generic scene state machine"
 )]
 struct Args {
     /// OpenRGB SDK server address.
@@ -15,28 +30,101 @@ struct Args {
     server: SocketAddr,
 
     /// Client name shown by the OpenRGB server.
-    #[arg(long, default_value = "openrgb-effects-demo")]
+    #[arg(long, default_value = "openrgb-effects")]
     name: String,
 
     /// Frames per second.
     #[arg(long, default_value_t = 10)]
     fps: u32,
 
-    /// Hue degrees advanced per second.
-    #[arg(long, default_value_t = 4.0)]
-    speed: f64,
-
-    /// HSV saturation from 0 to 255.
-    #[arg(long, default_value_t = 255)]
-    saturation: u8,
-
     /// Brightness percentage from 0 to 100.
     #[arg(long, default_value_t = 100)]
     brightness: u8,
 
+    /// Seed for weighted branch selection and generated presets.
+    #[arg(long)]
+    seed: Option<u64>,
+
     /// Print the color being sent once per second.
     #[arg(short, long)]
     verbose: bool,
+
+    /// Generic static-scene effect specification.
+    #[arg(long, value_name = "FILE")]
+    spec: Option<PathBuf>,
+
+    #[command(subcommand)]
+    preset: Option<Preset>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Preset {
+    /// Display one fixed color.
+    Static {
+        #[arg(long)]
+        color: String,
+    },
+    /// Fade one color in and out.
+    Breathing {
+        #[arg(long)]
+        color: String,
+        #[arg(long, default_value_t = 2.0)]
+        period: f64,
+    },
+    /// Cycle uniformly through hues or a custom palette.
+    SpectrumCycling {
+        #[arg(long, default_value_t = 90.0)]
+        period: f64,
+        #[arg(long, default_value_t = 255)]
+        saturation: u8,
+        #[arg(long, value_delimiter = ',')]
+        colors: Vec<String>,
+        #[arg(long, default_value_t = 90)]
+        steps: usize,
+        #[arg(long, value_enum, default_value = "linear")]
+        easing: Easing,
+        #[arg(long, value_enum, default_value = "hsv")]
+        blend: Blend,
+    },
+    /// Move a spectrum gradient along each controller.
+    Rainbow {
+        #[arg(long, default_value_t = 12.0)]
+        period: f64,
+        #[arg(long, default_value_t = 255)]
+        saturation: u8,
+        #[arg(long, default_value_t = 24.0)]
+        wavelength: f64,
+        #[arg(long, value_delimiter = ',')]
+        colors: Vec<String>,
+        #[arg(long, default_value_t = 60)]
+        steps: usize,
+        #[arg(long, value_enum, default_value = "linear")]
+        easing: Easing,
+        #[arg(long, value_enum, default_value = "hsv")]
+        blend: Blend,
+    },
+    /// Move a brightness wave along each controller.
+    Wave {
+        #[arg(long)]
+        color: String,
+        #[arg(long, default_value_t = 2.0)]
+        period: f64,
+        #[arg(long, default_value_t = 24.0)]
+        wavelength: f64,
+        #[arg(long, default_value_t = 60)]
+        steps: usize,
+    },
+    /// Fade seeded random LEDs in and out.
+    Starlight {
+        #[arg(long)]
+        color: String,
+        #[arg(long, default_value_t = 20.0)]
+        density: f64,
+        #[arg(long, default_value_t = 2.0)]
+        period: f64,
+        #[arg(long, default_value_t = 30)]
+        steps: usize,
+    },
 }
 
 async fn connect(server: SocketAddr) -> Result<OpenRgbClient> {
@@ -52,6 +140,66 @@ async fn connect(server: SocketAddr) -> Result<OpenRgbClient> {
     }
 }
 
+fn build_spec(args: &Args) -> Result<EffectSpec> {
+    if let Some(path) = &args.spec {
+        let contents = fs::read_to_string(path)?;
+        return Ok(serde_json::from_str(&contents)?);
+    }
+
+    let seed = args.seed.unwrap_or_else(rand::random);
+    match &args.preset {
+        Some(Preset::Static { color }) => Ok(preset::static_effect(color.clone())),
+        Some(Preset::Breathing { color, period }) => {
+            preset::breathing_effect(color.clone(), *period)
+        }
+        Some(Preset::SpectrumCycling {
+            period,
+            saturation,
+            colors,
+            steps,
+            easing,
+            blend,
+        }) => preset::spectrum_effect(
+            *period,
+            *saturation,
+            colors.clone(),
+            *steps,
+            *easing,
+            *blend,
+        ),
+        Some(Preset::Rainbow {
+            period,
+            saturation,
+            wavelength,
+            colors,
+            steps,
+            easing,
+            blend,
+        }) => preset::rainbow_effect(
+            *period,
+            *saturation,
+            *wavelength,
+            colors.clone(),
+            *steps,
+            *easing,
+            *blend,
+        ),
+        Some(Preset::Wave {
+            color,
+            period,
+            wavelength,
+            steps,
+        }) => preset::wave_effect(color.clone(), *period, *wavelength, *steps),
+        Some(Preset::Starlight {
+            color,
+            density,
+            period,
+            steps,
+        }) => preset::starlight_effect(color.clone(), *density, *period, *steps, seed),
+        None => preset::spectrum_effect(90.0, 255, Vec::new(), 90, Easing::Linear, Blend::Hsv),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -62,6 +210,12 @@ async fn main() -> Result<()> {
     if args.brightness > 100 {
         bail!("--brightness must be between 0 and 100");
     }
+    if args.spec.is_some() && args.preset.is_some() {
+        bail!("--spec cannot be combined with a preset");
+    }
+
+    let resolved = build_spec(&args)?.resolve()?;
+    let mut engine = Engine::new(resolved, args.seed);
 
     let mut client = connect(args.server).await?;
     eprintln!(
@@ -87,59 +241,36 @@ async fn main() -> Result<()> {
     }
 
     eprintln!(
-        "cycling {} controllers at {} FPS, {} deg/s",
+        "cycling {} controllers at {} FPS",
         controllers.iter().count(),
-        args.fps,
-        args.speed
+        args.fps
     );
 
-    let frame_time = Duration::from_secs_f64(1.0 / args.fps as f64);
-    let mut hue = 0.0;
+    let frame_time = Duration::from_secs_f64(1.0 / f64::from(args.fps));
+    let brightness = f64::from(args.brightness) / 100.0;
     let mut frame = 0_u64;
 
     loop {
-        let color = hsv_to_rgb(hue, args.saturation, args.brightness);
-        if args.verbose && frame % u64::from(args.fps) == 0 {
-            eprintln!(
-                "frame {frame}: hue {hue:.1}, rgb {} {} {}",
-                color.r, color.g, color.b
-            );
-        }
+        let now = Instant::now();
+        let mut first_color = None;
         for controller in controllers.iter() {
-            controller
-                .set_leds(vec![color; controller.num_leds()])
-                .await?;
+            let mut colors = Vec::with_capacity(controller.num_leds());
+            for led in 0..controller.num_leds() {
+                let color = scale(engine.render(led, now)?, brightness);
+                if first_color.is_none() {
+                    first_color = Some(color);
+                }
+                colors.push(color);
+            }
+            controller.set_leds(colors).await?;
+        }
+
+        if args.verbose && frame % u64::from(args.fps) == 0 {
+            if let Some(color) = first_color {
+                eprintln!("frame {frame}: rgb {} {} {}", color.r, color.g, color.b);
+            }
         }
         frame += 1;
-
-        hue = (hue + args.speed / args.fps as f64).rem_euclid(360.0);
         tokio::time::sleep(frame_time).await;
     }
-}
-
-fn hsv_to_rgb(hue: f64, saturation: u8, brightness: u8) -> Color {
-    let hue = hue.rem_euclid(360.0) / 60.0;
-    let saturation = f64::from(saturation) / 255.0;
-    let brightness = f64::from(brightness) / 100.0;
-
-    let sector = hue as u8;
-    let fraction = hue - f64::from(sector);
-    let p = brightness * (1.0 - saturation);
-    let q = brightness * (1.0 - fraction * saturation);
-    let t = brightness * (1.0 - (1.0 - fraction) * saturation);
-
-    let (red, green, blue) = match sector {
-        0 => (brightness, t, p),
-        1 => (q, brightness, p),
-        2 => (p, brightness, t),
-        3 => (p, q, brightness),
-        4 => (t, p, brightness),
-        _ => (brightness, p, q),
-    };
-
-    Color::new(to_byte(red), to_byte(green), to_byte(blue))
-}
-
-fn to_byte(value: f64) -> u8 {
-    (value * 255.0).round().clamp(0.0, 255.0) as u8
 }
