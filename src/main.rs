@@ -46,6 +46,10 @@ struct Args {
     #[arg(long)]
     seed: Option<u64>,
 
+    /// How often to refresh the OpenRGB controller list.
+    #[arg(long, default_value = "5s")]
+    refresh: HumanDuration,
+
     /// Print the color being sent once per second.
     #[arg(short, long)]
     verbose: bool,
@@ -128,14 +132,32 @@ enum Preset {
     },
 }
 
-async fn connect(server: SocketAddr) -> Result<OpenRgbClient> {
+async fn connect_once(server: SocketAddr) -> Result<OpenRgbClient> {
     match OpenRgbClient::connect_to(server, 6).await {
         Ok(client) => Ok(client),
-        Err(err6) => {
-            eprintln!("SDK protocol v6 handshake failed ({err6}); retrying v5");
-            match OpenRgbClient::connect_to(server, 5).await {
-                Ok(client) => Ok(client),
-                Err(err5) => bail!("OpenRGB SDK handshake failed: v6: {err6}; v5: {err5}"),
+        Err(err6) => match OpenRgbClient::connect_to(server, 5).await {
+            Ok(client) => {
+                eprintln!("SDK protocol v6 handshake failed ({err6}); retrying v5");
+                Ok(client)
+            }
+            Err(err5) => bail!("OpenRGB SDK handshake failed: v6: {err6}; v5: {err5}"),
+        },
+    }
+}
+
+async fn connect(server: SocketAddr) -> OpenRgbClient {
+    let mut delay = Duration::from_millis(250);
+    let mut logged = false;
+    loop {
+        match connect_once(server).await {
+            Ok(client) => return client,
+            Err(err) => {
+                if !logged {
+                    eprintln!("waiting for OpenRGB server at {server}: {err}");
+                    logged = true;
+                }
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
             }
         }
     }
@@ -233,6 +255,10 @@ async fn main() -> Result<()> {
     if args.brightness > 100 {
         bail!("--brightness must be between 0 and 100");
     }
+    let refresh_interval: Duration = args.refresh.into();
+    if refresh_interval.is_zero() {
+        bail!("--refresh must be greater than zero");
+    }
     if args.spec.is_some() && args.preset.is_some() {
         bail!("--spec cannot be combined with a preset");
     }
@@ -240,7 +266,7 @@ async fn main() -> Result<()> {
     let resolved = build_spec(&args)?.resolve()?;
     let mut engine = Engine::new(resolved, args.seed);
 
-    let mut client = connect(args.server).await?;
+    let mut client = connect(args.server).await;
     eprintln!(
         "connected to {} using OpenRGB SDK protocol v{}",
         args.server,
@@ -248,10 +274,7 @@ async fn main() -> Result<()> {
     );
     client.set_name(args.name.clone()).await?;
 
-    let controllers = client.get_all_controllers().await?;
-    if controllers.iter().count() == 0 {
-        bail!("OpenRGB server reported no controllers");
-    }
+    let mut controllers = client.get_all_controllers().await?;
     for controller in controllers.iter() {
         if controller
             .mode_iter()
@@ -264,17 +287,55 @@ async fn main() -> Result<()> {
     }
 
     eprintln!(
-        "cycling {} controllers at {} FPS",
+        "cycling {} controllers at {} FPS; refreshing every {:?}",
         controllers.iter().count(),
-        args.fps
+        args.fps,
+        refresh_interval
     );
 
     let frame_time = Duration::from_secs_f64(1.0 / f64::from(args.fps));
     let brightness = f64::from(args.brightness) / 100.0;
+    let mut next_refresh = Instant::now() + refresh_interval;
     let mut frame = 0_u64;
 
     loop {
         let now = Instant::now();
+        if now >= next_refresh {
+            let previous = controllers
+                .iter()
+                .map(|controller| (controller.name().to_owned(), controller.num_leds()))
+                .collect::<Vec<_>>();
+            match client.get_all_controllers().await {
+                Ok(fresh) => {
+                    let current = fresh
+                        .iter()
+                        .map(|controller| (controller.name().to_owned(), controller.num_leds()))
+                        .collect::<Vec<_>>();
+                    if current != previous {
+                        controllers = fresh;
+                        for controller in controllers.iter() {
+                            if controller
+                                .mode_iter()
+                                .any(|mode| mode.kind() == ControllerModeKind::Direct)
+                            {
+                                controller.set_controllable_mode().await?;
+                            } else {
+                                eprintln!("using current mode for {}", controller.name());
+                            }
+                        }
+                        eprintln!(
+                            "controller list changed: {} controllers",
+                            controllers.iter().count()
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!("controller refresh failed ({err}); keeping previous list");
+                }
+            }
+            next_refresh = now + refresh_interval;
+        }
+
         let mut first_color = None;
         for controller in controllers.iter() {
             let mut colors = Vec::with_capacity(controller.num_leds());

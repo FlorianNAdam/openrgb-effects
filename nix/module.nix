@@ -160,6 +160,8 @@ let
     (toString cfg.fps)
     "--brightness"
     (toString cfg.brightness)
+    "--refresh"
+    cfg.refreshInterval
   ]
   ++ lib.optionals (cfg.seed != null) [
     "--seed"
@@ -220,6 +222,12 @@ in
       type = lib.types.bool;
       default = false;
       description = "Log the first color sent once per second.";
+    };
+
+    refreshInterval = lib.mkOption {
+      type = lib.types.str;
+      default = "5s";
+      description = "How often to refresh the OpenRGB controller list.";
     };
 
     effectSpec = lib.mkOption {
