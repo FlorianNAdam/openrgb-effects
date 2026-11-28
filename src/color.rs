@@ -1,7 +1,52 @@
+use std::{fmt, str::FromStr};
+
 use anyhow::{bail, Result};
 use openrgb2::Color;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::spec::Blend;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HexColor(pub Color);
+
+impl HexColor {
+    pub fn parse(input: &str) -> Result<Self> {
+        parse_hex(input).map(Self)
+    }
+}
+
+impl FromStr for HexColor {
+    type Err = anyhow::Error;
+
+    fn from_str(input: &str) -> Result<Self> {
+        Self::parse(input)
+    }
+}
+
+impl fmt::Display for HexColor {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&to_hex(self.0))
+    }
+}
+
+impl Serialize for HexColor {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&to_hex(self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for HexColor {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value).map_err(serde::de::Error::custom)
+    }
+}
 
 pub fn parse_hex(input: &str) -> Result<Color> {
     let value = input.strip_prefix('#').unwrap_or(input);

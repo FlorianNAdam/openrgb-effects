@@ -1,31 +1,33 @@
+use std::time::Duration;
+
 use anyhow::{bail, Result};
 
 use crate::{
-    color::{hsv, parse_hex, scale, to_hex},
-    spec::{Blend, Easing, EffectSpec, LocalStateDefaults, SceneSpec, StateSpec, TransitionSpec},
+    color::{hsv, scale, HexColor},
+    spec::{
+        Blend, Easing, EffectSpec, HoldSpec, LocalStateDefaults, SceneSpec, StateSpec,
+        TransitionSpec,
+    },
 };
 
-pub fn static_effect(color: String) -> EffectSpec {
+pub fn static_effect(color: HexColor) -> EffectSpec {
     infinite_effect(SceneSpec::Uniform { color })
 }
 
-pub fn breathing_effect(color: String, period: f64) -> Result<EffectSpec> {
-    let color = parse_hex(&color)?;
+pub fn breathing_effect(color: HexColor, period: Duration) -> Result<EffectSpec> {
     let scenes = vec![
         SceneSpec::Uniform {
-            color: to_hex(scale(color, 0.05)),
+            color: HexColor(scale(color.0, 0.05)),
         },
-        SceneSpec::Uniform {
-            color: to_hex(color),
-        },
+        SceneSpec::Uniform { color },
     ];
     cycle_effect(scenes, period, Easing::SineInOut, Blend::Rgb)
 }
 
 pub fn spectrum_effect(
-    period: f64,
+    period: Duration,
     saturation: u8,
-    colors: Vec<String>,
+    colors: Vec<HexColor>,
     steps: usize,
     easing: Easing,
     blend: Blend,
@@ -43,10 +45,10 @@ pub fn spectrum_effect(
 }
 
 pub fn rainbow_effect(
-    period: f64,
+    period: Duration,
     saturation: u8,
     wavelength: f64,
-    colors: Vec<String>,
+    colors: Vec<HexColor>,
     steps: usize,
     easing: Easing,
     blend: Blend,
@@ -68,14 +70,14 @@ pub fn rainbow_effect(
 }
 
 pub fn wave_effect(
-    color: String,
-    period: f64,
+    color: HexColor,
+    period: Duration,
     wavelength: f64,
     steps: usize,
 ) -> Result<EffectSpec> {
     let scenes = (0..steps)
         .map(|index| SceneSpec::Wave {
-            color: color.clone(),
+            color,
             wavelength,
             offset: Some(index as f64 / steps as f64),
         })
@@ -84,15 +86,15 @@ pub fn wave_effect(
 }
 
 pub fn starlight_effect(
-    color: String,
+    color: HexColor,
     density: f64,
-    period: f64,
+    period: Duration,
     steps: usize,
     seed: u64,
 ) -> Result<EffectSpec> {
     let scenes = (0..steps)
         .map(|index| SceneSpec::Noise {
-            color: color.clone(),
+            color,
             density,
             intensity: Some(
                 (1.0 - (std::f64::consts::TAU * index as f64 / steps as f64).cos()) / 2.0 * 100.0,
@@ -103,10 +105,10 @@ pub fn starlight_effect(
     cycle_effect(scenes, period, Easing::Linear, Blend::Rgb)
 }
 
-fn hue_colors(count: usize, saturation: u8) -> Vec<String> {
+fn hue_colors(count: usize, saturation: u8) -> Vec<HexColor> {
     (0..count)
         .map(|index| {
-            to_hex(hsv(
+            HexColor(hsv(
                 index as f64 * 360.0 / count as f64,
                 f64::from(saturation) / 255.0,
                 1.0,
@@ -117,19 +119,19 @@ fn hue_colors(count: usize, saturation: u8) -> Vec<String> {
 
 fn cycle_effect(
     scenes: Vec<SceneSpec>,
-    period: f64,
+    period: Duration,
     easing: Easing,
     blend: Blend,
 ) -> Result<EffectSpec> {
     if scenes.len() < 2 {
         bail!("effect requires at least two keyframes");
     }
-    if !period.is_finite() || period <= 0.0 {
-        bail!("period must be a positive finite number");
+    if period.is_zero() {
+        bail!("period must be a positive duration");
     }
 
     let count = scenes.len();
-    let duration = period / count as f64;
+    let duration = period / u32::try_from(count)?;
     let mut states = std::collections::HashMap::new();
     let mut transitions = std::collections::HashMap::new();
 
@@ -139,7 +141,7 @@ fn cycle_effect(
         states.insert(
             name.clone(),
             StateSpec {
-                hold: Some(Some(0.0)),
+                hold: HoldSpec::For(Duration::ZERO),
                 defaults: LocalStateDefaults::default(),
                 scene,
             },
@@ -169,7 +171,7 @@ fn infinite_effect(scene: SceneSpec) -> EffectSpec {
     states.insert(
         "effect".to_owned(),
         StateSpec {
-            hold: Some(None),
+            hold: HoldSpec::Infinite,
             defaults: LocalStateDefaults::default(),
             scene,
         },

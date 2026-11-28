@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
+use humantime::Duration as HumanDuration;
 use openrgb2::{ControllerModeKind, OpenRgbClient};
 
 mod color;
@@ -14,7 +15,7 @@ mod engine;
 mod preset;
 mod spec;
 
-use color::scale;
+use color::{scale, HexColor};
 use engine::Engine;
 use spec::{Blend, Easing, EffectSpec};
 
@@ -68,13 +69,13 @@ enum Preset {
     Breathing {
         #[arg(long)]
         color: String,
-        #[arg(long, default_value_t = 2.0)]
-        period: f64,
+        #[arg(long, default_value = "2s")]
+        period: HumanDuration,
     },
     /// Cycle uniformly through hues or a custom palette.
     SpectrumCycling {
-        #[arg(long, default_value_t = 90.0)]
-        period: f64,
+        #[arg(long, default_value = "90s")]
+        period: HumanDuration,
         #[arg(long, default_value_t = 255)]
         saturation: u8,
         #[arg(long, value_delimiter = ',')]
@@ -88,8 +89,8 @@ enum Preset {
     },
     /// Move a spectrum gradient along each controller.
     Rainbow {
-        #[arg(long, default_value_t = 12.0)]
-        period: f64,
+        #[arg(long, default_value = "12s")]
+        period: HumanDuration,
         #[arg(long, default_value_t = 255)]
         saturation: u8,
         #[arg(long, default_value_t = 24.0)]
@@ -107,8 +108,8 @@ enum Preset {
     Wave {
         #[arg(long)]
         color: String,
-        #[arg(long, default_value_t = 2.0)]
-        period: f64,
+        #[arg(long, default_value = "2s")]
+        period: HumanDuration,
         #[arg(long, default_value_t = 24.0)]
         wavelength: f64,
         #[arg(long, default_value_t = 60)]
@@ -120,8 +121,8 @@ enum Preset {
         color: String,
         #[arg(long, default_value_t = 20.0)]
         density: f64,
-        #[arg(long, default_value_t = 2.0)]
-        period: f64,
+        #[arg(long, default_value = "2s")]
+        period: HumanDuration,
         #[arg(long, default_value_t = 30)]
         steps: usize,
     },
@@ -148,9 +149,9 @@ fn build_spec(args: &Args) -> Result<EffectSpec> {
 
     let seed = args.seed.unwrap_or_else(rand::random);
     match &args.preset {
-        Some(Preset::Static { color }) => Ok(preset::static_effect(color.clone())),
+        Some(Preset::Static { color }) => Ok(preset::static_effect(HexColor::parse(color)?)),
         Some(Preset::Breathing { color, period }) => {
-            preset::breathing_effect(color.clone(), *period)
+            preset::breathing_effect(HexColor::parse(color)?, (*period).into())
         }
         Some(Preset::SpectrumCycling {
             period,
@@ -160,9 +161,9 @@ fn build_spec(args: &Args) -> Result<EffectSpec> {
             easing,
             blend,
         }) => preset::spectrum_effect(
-            *period,
+            (*period).into(),
             *saturation,
-            colors.clone(),
+            parse_colors(colors)?,
             *steps,
             *easing,
             *blend,
@@ -176,10 +177,10 @@ fn build_spec(args: &Args) -> Result<EffectSpec> {
             easing,
             blend,
         }) => preset::rainbow_effect(
-            *period,
+            (*period).into(),
             *saturation,
             *wavelength,
-            colors.clone(),
+            parse_colors(colors)?,
             *steps,
             *easing,
             *blend,
@@ -189,15 +190,37 @@ fn build_spec(args: &Args) -> Result<EffectSpec> {
             period,
             wavelength,
             steps,
-        }) => preset::wave_effect(color.clone(), *period, *wavelength, *steps),
+        }) => preset::wave_effect(
+            HexColor::parse(color)?,
+            (*period).into(),
+            *wavelength,
+            *steps,
+        ),
         Some(Preset::Starlight {
             color,
             density,
             period,
             steps,
-        }) => preset::starlight_effect(color.clone(), *density, *period, *steps, seed),
-        None => preset::spectrum_effect(90.0, 255, Vec::new(), 90, Easing::Linear, Blend::Hsv),
+        }) => preset::starlight_effect(
+            HexColor::parse(color)?,
+            *density,
+            (*period).into(),
+            *steps,
+            seed,
+        ),
+        None => preset::spectrum_effect(
+            Duration::from_secs(90),
+            255,
+            Vec::new(),
+            90,
+            Easing::Linear,
+            Blend::Hsv,
+        ),
     }
+}
+
+fn parse_colors(values: &[String]) -> Result<Vec<HexColor>> {
+    values.iter().map(|value| HexColor::parse(value)).collect()
 }
 
 #[tokio::main]

@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use openrgb2::Color;
@@ -16,7 +16,7 @@ struct ActiveTransition {
     from: String,
     to: String,
     started: Instant,
-    duration: f64,
+    duration: Duration,
     easing: crate::spec::Easing,
     blend: crate::spec::Blend,
 }
@@ -47,11 +47,12 @@ impl Engine {
 
     pub fn render(&mut self, led_index: usize, now: Instant) -> Result<Color> {
         if let Some(active) = self.transition.clone() {
-            let elapsed = now.duration_since(active.started).as_secs_f64();
-            let progress = if active.duration <= 0.0 {
+            let elapsed = now.duration_since(active.started);
+            let duration = active.duration.as_secs_f64();
+            let progress = if duration <= 0.0 {
                 1.0
             } else {
-                elapsed / active.duration
+                elapsed.as_secs_f64() / duration
             };
             if progress >= 1.0 {
                 self.current = active.to;
@@ -70,8 +71,8 @@ impl Engine {
         }
 
         let state = self.spec.states[&self.current].clone();
-        if let Hold::Seconds(hold) = state.hold {
-            let elapsed = now.duration_since(self.hold_started).as_secs_f64();
+        if let Hold::For(hold) = state.hold {
+            let elapsed = now.duration_since(self.hold_started);
             if elapsed >= hold {
                 let transition = self.choose_transition(&state.transitions);
                 self.transition = Some(ActiveTransition {

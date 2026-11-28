@@ -28,6 +28,11 @@ let
     inherit default description;
   };
 
+  durationOption = description: default: {
+    type = lib.types.str;
+    inherit default description;
+  };
+
   colorOption = {
     type = lib.types.str;
     description = "Hex color in #RRGGBB form.";
@@ -81,13 +86,13 @@ let
           "--color"
           value.color
           "--period"
-          (str value.period)
+          value.period
         ]
       else if preset == "spectrum-cycling" then
         [
           "spectrum-cycling"
           "--period"
-          (str value.period)
+          value.period
           "--saturation"
           (str value.saturation)
           "--steps"
@@ -105,7 +110,7 @@ let
         [
           "rainbow"
           "--period"
-          (str value.period)
+          value.period
           "--saturation"
           (str value.saturation)
           "--wavelength"
@@ -127,7 +132,7 @@ let
           "--color"
           value.color
           "--period"
-          (str value.period)
+          value.period
           "--wavelength"
           (str value.wavelength)
           "--steps"
@@ -141,7 +146,7 @@ let
           "--density"
           (str value.density)
           "--period"
-          (str value.period)
+          value.period
           "--steps"
           (str value.steps)
         ];
@@ -242,7 +247,7 @@ in
               lib.types.submodule {
                 options = {
                   color = lib.mkOption colorOption;
-                  period = lib.mkOption (numberOption "Seconds per full breathing cycle." 2.0);
+                  period = lib.mkOption (durationOption "Duration of a full breathing cycle." "2s");
                 };
               }
             );
@@ -253,7 +258,7 @@ in
             type = lib.types.nullOr (
               lib.types.submodule {
                 options = {
-                  period = lib.mkOption (numberOption "Seconds per full palette cycle." 90.0);
+                  period = lib.mkOption (durationOption "Duration of a full palette cycle." "90s");
                   saturation = lib.mkOption {
                     type = lib.types.ints.between 0 255;
                     default = 255;
@@ -281,7 +286,7 @@ in
             type = lib.types.nullOr (
               lib.types.submodule {
                 options = {
-                  period = lib.mkOption (numberOption "Seconds per full gradient cycle." 12.0);
+                  period = lib.mkOption (durationOption "Duration of a full gradient cycle." "12s");
                   saturation = lib.mkOption {
                     type = lib.types.ints.between 0 255;
                     default = 255;
@@ -311,7 +316,7 @@ in
               lib.types.submodule {
                 options = {
                   color = lib.mkOption colorOption;
-                  period = lib.mkOption (numberOption "Seconds per full wave cycle." 2.0);
+                  period = lib.mkOption (durationOption "Duration of a full wave cycle." "2s");
                   wavelength = lib.mkOption (numberOption "LEDs per wave period." 24.0);
                   steps = lib.mkOption {
                     type = lib.types.ints.positive;
@@ -334,7 +339,7 @@ in
                     default = 20.0;
                     description = "Average percentage of lit LEDs.";
                   };
-                  period = lib.mkOption (numberOption "Seconds per starlight cycle." 2.0);
+                  period = lib.mkOption (durationOption "Duration of a full starlight cycle." "2s");
                   steps = lib.mkOption {
                     type = lib.types.ints.positive;
                     default = 30;
