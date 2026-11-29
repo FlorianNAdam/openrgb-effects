@@ -154,6 +154,8 @@ let
   args = [
     "--server"
     cfg.server
+    "--connect-timeout"
+    cfg.connectTimeout
     "--name"
     cfg.name
     "--fps"
@@ -200,6 +202,12 @@ in
       description = "OpenRGB SDK server address.";
     };
 
+    connectTimeout = lib.mkOption {
+      type = lib.types.str;
+      default = "30s";
+      description = "How long to wait for the OpenRGB server before exiting.";
+    };
+
     name = lib.mkOption {
       type = lib.types.str;
       default = "openrgb-effects";
@@ -234,6 +242,12 @@ in
       type = lib.types.bool;
       default = false;
       description = "Log the first color sent once per second.";
+    };
+
+    turnOffOnStop = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Set all LEDs to black when the service stops.";
     };
 
     refreshInterval = lib.mkOption {
@@ -274,7 +288,7 @@ in
             default = null;
           };
 
-          "spectrum-cycling" = lib.mkOption {
+          spectrum-cycling = lib.mkOption {
             type = lib.types.nullOr (
               lib.types.submodule {
                 options = {
@@ -406,6 +420,23 @@ in
       serviceConfig = {
         Type = "simple";
         ExecStart = "${lib.getExe cfg.package} ${lib.escapeShellArgs args}";
+        ExecStopPost = lib.mkIf cfg.turnOffOnStop (
+          "-${lib.getExe cfg.package} ${
+            lib.escapeShellArgs [
+              "--server"
+              cfg.server
+              "--connect-timeout"
+              "5s"
+              "--name"
+              "${cfg.name}-off"
+              "--frames"
+              "1"
+              "static"
+              "--color"
+              "#000000"
+            ]
+          }"
+        );
         Restart = "on-failure";
         RestartSec = 2;
       };

@@ -30,6 +30,10 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1:6742")]
     server: SocketAddr,
 
+    /// How long to wait for the OpenRGB server before exiting.
+    #[arg(long, default_value = "30s")]
+    connect_timeout: HumanDuration,
+
     /// Client name shown by the OpenRGB server.
     #[arg(long, default_value = "openrgb-effects")]
     name: String,
@@ -149,13 +153,17 @@ async fn connect_once(server: SocketAddr) -> Result<OpenRgbClient> {
     }
 }
 
-async fn connect(server: SocketAddr) -> OpenRgbClient {
+async fn connect(server: SocketAddr, timeout: Duration) -> Result<OpenRgbClient> {
+    let started = Instant::now();
     let mut delay = Duration::from_millis(250);
     let mut logged = false;
     loop {
         match connect_once(server).await {
-            Ok(client) => return client,
+            Ok(client) => return Ok(client),
             Err(err) => {
+                if started.elapsed() >= timeout {
+                    bail!("timed out waiting for OpenRGB server at {server}: {err}");
+                }
                 if !logged {
                     eprintln!("waiting for OpenRGB server at {server}: {err}");
                     logged = true;
@@ -262,6 +270,10 @@ async fn main() -> Result<()> {
     if args.frames == Some(0) {
         bail!("--frames must be greater than zero");
     }
+    let connect_timeout: Duration = args.connect_timeout.into();
+    if connect_timeout.is_zero() {
+        bail!("--connect-timeout must be greater than zero");
+    }
     let refresh_interval: Duration = args.refresh.into();
     if refresh_interval.is_zero() {
         bail!("--refresh must be greater than zero");
@@ -273,7 +285,7 @@ async fn main() -> Result<()> {
     let resolved = build_spec(&args)?.resolve()?;
     let mut engine = Engine::new(resolved, args.seed);
 
-    let mut client = connect(args.server).await;
+    let mut client = connect(args.server, connect_timeout).await?;
     eprintln!(
         "connected to {} using OpenRGB SDK protocol v{}",
         args.server,
