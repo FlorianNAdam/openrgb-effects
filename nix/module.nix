@@ -420,23 +420,21 @@ in
       serviceConfig = {
         Type = "simple";
         ExecStart = "${lib.getExe cfg.package} ${lib.escapeShellArgs args}";
-        ExecStopPost = lib.mkIf cfg.turnOffOnStop (
-          "-${lib.getExe cfg.package} ${
-            lib.escapeShellArgs [
-              "--server"
-              cfg.server
-              "--connect-timeout"
-              "5s"
-              "--name"
-              "${cfg.name}-off"
-              "--frames"
-              "1"
-              "static"
-              "--color"
-              "#000000"
-            ]
-          }"
-        );
+        ExecStopPost = lib.mkIf cfg.turnOffOnStop "-${lib.getExe cfg.package} ${
+          lib.escapeShellArgs [
+            "--server"
+            cfg.server
+            "--connect-timeout"
+            "5s"
+            "--name"
+            "${cfg.name}-off"
+            "--frames"
+            "10"
+            "static"
+            "--color"
+            "#000000"
+          ]
+        }";
         Restart = "on-failure";
         RestartSec = 2;
       };
