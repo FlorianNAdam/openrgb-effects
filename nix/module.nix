@@ -158,6 +158,12 @@ let
     cfg.name
     "--fps"
     (toString cfg.fps)
+  ]
+  ++ lib.optionals (cfg.frames != null) [
+    "--frames"
+    (toString cfg.frames)
+  ]
+  ++ [
     "--brightness"
     (toString cfg.brightness)
     "--refresh"
@@ -204,6 +210,12 @@ in
       type = lib.types.ints.positive;
       default = 10;
       description = "Animation frames per second.";
+    };
+
+    frames = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      description = "Number of frames to send before exiting; null runs forever.";
     };
 
     brightness = lib.mkOption {

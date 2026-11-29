@@ -38,6 +38,10 @@ struct Args {
     #[arg(long, default_value_t = 10)]
     fps: u32,
 
+    /// Number of frames to send before exiting; omit to run forever.
+    #[arg(long)]
+    frames: Option<u64>,
+
     /// Brightness percentage from 0 to 100.
     #[arg(long, default_value_t = 100)]
     brightness: u8,
@@ -255,6 +259,9 @@ async fn main() -> Result<()> {
     if args.brightness > 100 {
         bail!("--brightness must be between 0 and 100");
     }
+    if args.frames == Some(0) {
+        bail!("--frames must be greater than zero");
+    }
     let refresh_interval: Duration = args.refresh.into();
     if refresh_interval.is_zero() {
         bail!("--refresh must be greater than zero");
@@ -355,6 +362,11 @@ async fn main() -> Result<()> {
             }
         }
         frame += 1;
+        if let Some(limit) = args.frames {
+            if frame >= limit {
+                break Ok(());
+            }
+        }
         tokio::time::sleep(frame_time).await;
     }
 }
