@@ -183,12 +183,16 @@ in
   options.services.openrgb-effects = {
     enable = lib.mkEnableOption "OpenRGB SDK effects client";
 
-    package = lib.mkOption {
-      type = lib.types.package;
-      default = self.packages.${pkgs.system}.openrgb-effects;
-      defaultText = lib.literalExpression "self.packages.${pkgs.system}.openrgb-effects";
-      description = "Package providing the openrgb-effects executable.";
-    };
+    package =
+      let
+        inherit (pkgs.stdenv.hostPlatform) system;
+      in
+      lib.mkOption {
+        type = lib.types.package;
+        default = self.packages.${system}.openrgb-effects;
+        defaultText = lib.literalExpression "self.packages.${system}.openrgb-effects";
+        description = "Package providing the openrgb-effects executable.";
+      };
 
     unitName = lib.mkOption {
       type = lib.types.str;
